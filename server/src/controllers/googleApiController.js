@@ -45,6 +45,22 @@ export const reverseGeocodeGetAddress = async (req, res) => {
   }
 };
 
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
 export const MapsAutocompleteGetAddress = async (req, res) => {
   const endereco = req.query.endereco || req.query.address || req.query.input;
   const key = process.env.GOOGLE_API_KEY;
@@ -52,7 +68,7 @@ export const MapsAutocompleteGetAddress = async (req, res) => {
   if (!endereco || typeof endereco !== "string") {
     return res.status(400).json({ error: "Parametro 'endereco' (ou 'input') é obrigatório e deve ser uma string" });
   }
-
+console.log(process.env.GOOGLE_API_KEY);
   if (!key) {
     return res.status(500).json({ error: "Chave de API do Google nao configurada no servidor" });
   }
@@ -139,8 +155,14 @@ export const MapsAutocompleteGetAddress = async (req, res) => {
       });
     }
 
-    return res.status(502).json({ error: data?.status || "Erro no autocomplete", raw: data });
+    console.log(data);
+
+return res.status(502).json({
+  error: data?.status || "Erro no autocomplete",
+  raw: data,
+});
   } catch (err) {
     return res.status(500).json({ error: err?.message || "Falha ao chamar API externa" });
   }
 }
+

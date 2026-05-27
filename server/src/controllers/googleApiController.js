@@ -11,7 +11,7 @@ export const reverseGeocodeGetAddress = async (req, res) => {
     return res.status(400).json({ error: "Valores de latitude/longitude fora do intervalo" });
   }
 
-  const key = process.env.GOOGLE_API_KEY;
+  const key = process.env.GOOGLE_MAPS_API_KEY;
   if (!key) {
     return res.status(500).json({ error: "Chave de API do Google nao configurada no servidor" });
   }
@@ -50,11 +50,87 @@ export const reverseGeocodeGetAddress = async (req, res) => {
 
 
 
+export const MapsDirectionsGetRoute = async (req, res) => {
+  const markers = req.body.markers;
 
+  if (!Array.isArray(markers) || markers.length < 2) {
+    return res.status(400).json({
+      error: "Pelo menos 2 pontos sao obrigatorios",
+    });
+  }
 
+  const key = process.env.GOOGLE_MAPS_API_KEY;
 
+  if (!key) {
+    return res.status(500).json({
+      error: "Chave da API nao configurada",
+    });
+  }
 
+  try {
+    let bestRoute = null;
+    let bestDuration = Infinity;
 
+    for (let i = 0; i < markers.length; i++) {
+      for (let j = 0; j < markers.length; j++) {
+        if (i === j) continue;
+
+        const origin = markers[i];
+        const destination = markers[j];
+
+        const waypoints = markers
+          .filter((_, index) => index !== i && index !== j)
+          .map((p) => `${p.lat},${p.lng}`)
+          .join("|");
+
+        const url =
+          `https://maps.googleapis.com/maps/api/directions/json?origin=${origin.lat},${origin.lng}&destination=${destination.lat},${destination.lng}&waypoints=optimize:true|${waypoints}&key=${key}`;
+
+        const response = await fetch(url);
+
+        const data = await response.json();
+
+        if (data.status !== "OK") continue;
+
+        const route = data.routes[0];
+
+        // soma tempo total
+        const duration = route.legs.reduce(
+          (acc, leg) => acc + leg.duration.value,
+          0
+        );
+
+        if (duration < bestDuration) {
+          bestDuration = duration;
+
+          bestRoute = {
+            origin,
+            destination,
+            duration,
+            route,
+          };
+        }
+      }
+    }
+
+    if (!bestRoute) {
+      return res.status(502).json({
+        error: "Nenhuma rota encontrada",
+      });
+    }
+
+    return res.json({
+      success: true,
+      bestRoute,
+    });
+  } catch (err) {
+    console.error(err);
+
+    return res.status(500).json({
+      error: err?.message || "Erro interno",
+    });
+  }
+};
 
 
 
@@ -63,12 +139,12 @@ export const reverseGeocodeGetAddress = async (req, res) => {
 
 export const MapsAutocompleteGetAddress = async (req, res) => {
   const endereco = req.query.endereco || req.query.address || req.query.input;
-  const key = process.env.GOOGLE_API_KEY;
+  const key = process.env.GOOGLE_MAPS_API_KEY;
 
   if (!endereco || typeof endereco !== "string") {
     return res.status(400).json({ error: "Parametro 'endereco' (ou 'input') é obrigatório e deve ser uma string" });
   }
-console.log(process.env.GOOGLE_API_KEY);
+  
   if (!key) {
     return res.status(500).json({ error: "Chave de API do Google nao configurada no servidor" });
   }
@@ -164,5 +240,4 @@ return res.status(502).json({
   } catch (err) {
     return res.status(500).json({ error: err?.message || "Falha ao chamar API externa" });
   }
-}
-
+};

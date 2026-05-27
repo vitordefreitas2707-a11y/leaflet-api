@@ -1,12 +1,7 @@
 import "leaflet/dist/leaflet.css";
 import { useEffect, useRef, useState } from "react";
-import {
-  MapContainer,
-  Marker,
-  Polyline,
-  Popup,
-  TileLayer,
-} from "react-leaflet";
+import {MapContainer, Marker, Polyline, Popup, TileLayer, useMap} from "react-leaflet";
+import polyline from "@mapbox/polyline";
 
 function Mapa() {
   const [markers, setMarkers] = useState([]);
@@ -15,12 +10,29 @@ function Mapa() {
   const [desc, setDesc] = useState("");
   const [address, setAddress] = useState("");
   const [suggestions, setSuggestions] = useState([]);
-  const [loadingSuggestions, setLoadingSuggestions] = useState(false);
-
+  const [loadingSuggestions, setLoadingSuggestions] = useState(false)
   const skipNextFetchRef = useRef(false);
+  const [routePositions, setRoutePositions] = useState([]);
+  const [generatingRoute, setGeneratingRoute] = useState(false);
+
+// ========================================
+// AJUSTA O MAPA PARA MOSTRAR TODA A ROTA
+// ========================================
+function FitBounds({ positions }) {
+  const map = useMap();
+
+  useEffect(() => {
+    if (positions.length > 0) {
+      map.fitBounds(positions);
+    }
+  }, [positions, map]);
+
+  return null;
+}
+
 
   // =========================
-  // CARREGA MARCADORES
+  // CARREGA MARCADORES DO BANCO DE DADOS
   // =========================
   useEffect(() => {
     fetch("http://localhost:3001/bd/marcadores")
@@ -40,7 +52,7 @@ function Mapa() {
   }, []);
 
   // =========================
-  // AUTOCOMPLETE
+  // "PREPARAR" AUTOCOMPLETE
   // =========================
   useEffect(() => {
     const termo = address.trim();
@@ -70,21 +82,20 @@ function Mapa() {
         );
 
         if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
+            alert("Chave de API provavelmente inválida");
+          } else {
+            console.error("Autocomplete HTTP error", response.status, response.statusText);
+          }
           setSuggestions([]);
           return;
         }
 
         const data = await response.json();
 
-        setSuggestions(
-          Array.isArray(data.predictions) ? data.predictions : []
-        );
+        setSuggestions(Array.isArray(data.predictions) ? data.predictions : []);
       } catch (err) {
         if (err.name === "AbortError") return;
-
-        if(res.status === 401 || res.status === 403){
-          alert("Chave de api provavelmente invalida")
-        }
 
         console.error("Erro ao buscar autocomplete:", err);
         setSuggestions([]);
@@ -129,8 +140,113 @@ function Mapa() {
     }
   };
 
+
+  // ========================================
+  // GERAR ROTA OTIMIZADA
+  // ========================================
+  const gerarRota = async () => {
+    if (generatingRoute) return;
+    setGeneratingRoute(true);
+    setRoutePositions([]);
+
+    try {
+      if (
+        !Array.isArray(markers) ||
+        markers.length < 2
+      ) {
+        alert(
+          "Adicione pelo menos 2 marcadores"
+        );
+
+        return;
+      }
+
+      const pontos = markers.map((m) => ({
+        lat: Number(m.latitude),
+
+        lng: Number(m.longitude),
+      }));
+
+      const response = await fetch(
+        "http://localhost:3001/api/google/maps/MapsDirectionsGetRoute",
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type":
+              "application/json",
+          },
+
+          body: JSON.stringify({
+            markers: pontos,
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      console.log(data);
+
+      if (!data.success) {
+        alert(
+          data.error ||
+            "Erro ao gerar rota"
+        );
+
+        return;
+      }
+
+      // PEGA POLYLINE: monta a linha usando os polylines de cada step (segue as ruas)
+      const route = data.bestRoute.route;
+      let positions = [];
+
+      if (route?.legs && Array.isArray(route.legs) && route.legs.length > 0) {
+        for (const leg of route.legs) {
+          if (!Array.isArray(leg.steps)) continue;
+          for (const step of leg.steps) {
+            const encodedStep = step?.polyline?.points;
+            if (!encodedStep) continue;
+            const decodedStep = polyline.decode(encodedStep);
+            for (const p of decodedStep) positions.push([p[0], p[1]]);
+          }
+        }
+      }
+
+      // fallback para overview_polyline caso não haja steps
+      if (positions.length === 0 && route?.overview_polyline?.points) {
+        const decoded = polyline.decode(route.overview_polyline.points);
+        positions = decoded.map((point) => [point[0], point[1]]);
+      }
+
+      // filtra pontos inválidos e remove consecutivos idênticos para evitar que o Leaflet quebre a linha
+      const dedupePositions = (pts) => {
+        const out = [];
+        let last = null;
+        for (const p of pts) {
+          if (!Array.isArray(p) || p.length < 2) continue;
+          const lat = Number(p[0]);
+          const lng = Number(p[1]);
+          if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
+          if (last && Math.abs(last[0] - lat) < 1e-7 && Math.abs(last[1] - lng) < 1e-7) continue;
+          out.push([lat, lng]);
+          last = [lat, lng];
+        }
+        return out;
+      };
+
+      positions = dedupePositions(positions);
+
+      setRoutePositions(positions);
+    } catch (err) {
+      console.error(err);
+      alert("Erro ao gerar rota");
+    } finally {
+      setGeneratingRoute(false);
+    }
+  };
+
   // =========================
-  // SELECIONAR SUGESTÃO
+  // ADICIONAR OS VALORES AO SELECIONAR SUGESTÃO
   // =========================
   const selecionarSugestao = (sugestao) => {
     skipNextFetchRef.current = true;
@@ -143,7 +259,7 @@ function Mapa() {
   };
 
   // =========================
-  // ADICIONAR
+  // ADICIONAR MARCADOR AO CLICAR NO BOTÃO
   // =========================
   const adicionarMarcador = async () => {
     if (!address.trim()) {
@@ -226,10 +342,7 @@ function Mapa() {
         style={{ height: "60vh", width: "100%" }}
       >
         <TileLayer url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png" />
-
-        {/* MARCADORES */}
-        {Array.isArray(markers) &&
-          markers.map((m) => (
+        {Array.isArray(markers) && markers.map((m) => (
             <Marker
               key={m.id}
               position={[Number(m.latitude), Number(m.longitude),]}>
@@ -244,13 +357,7 @@ function Mapa() {
               </Popup>
             </Marker>
           ))}
-
-        {/* LINHA */}
-        {Array.isArray(markers) && markers.length > 1 && (
-          <Polyline
-            positions={markers.map((m) => [
-              Number(m.latitude), Number(m.longitude)])}/>
-        )}
+          <Polyline positions={routePositions} color="blue" />
       </MapContainer>
 
       <p>Endereço</p>
@@ -284,10 +391,7 @@ function Mapa() {
               </button>
 
               <span>
-                {sugestao.latitude != null &&
-                sugestao.longitude != null
-                  ? ` (${sugestao.latitude}, ${sugestao.longitude})`
-                  : ""}
+                {sugestao.latitude != null && sugestao.longitude != null ? ` (${sugestao.latitude}, ${sugestao.longitude})`: ""}
               </span>
             </li>
           ))}
@@ -299,15 +403,17 @@ function Mapa() {
       <p>Descrição</p>
 
       <input
-        type="text"
-        value={desc}
-        onChange={(e) => setDesc(e.target.value)}
+        type="text" value={desc} onChange={(e) => setDesc(e.target.value)}
       />
 
       <br />
 
       <button onClick={adicionarMarcador}>
         Adicionar Marcador
+      </button>
+
+      <button onClick={gerarRota} style={{ marginLeft: "10px" }} disabled={generatingRoute}>
+        {generatingRoute ? "Gerando rota..." : "Gerar Rota Otimizada"}
       </button>
     </div>
   );

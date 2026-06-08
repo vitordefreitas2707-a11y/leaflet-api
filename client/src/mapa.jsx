@@ -14,23 +14,60 @@ function Mapa() {
   const skipNextFetchRef = useRef(false);
   const [routePositions, setRoutePositions] = useState([]);
   const [generatingRoute, setGeneratingRoute] = useState(false);
+  const [userLocation, setUserLocation] = useState(null);
 
 // ========================================
-// AJUSTA O MAPA PARA MOSTRAR TODA A ROTA
+// PEGAR A LOCALIZAÇÃO DO USUARIO
 // ========================================
-function FitBounds({ positions }) {
+
+useEffect(() => {
+  const watchId = navigator.geolocation.watchPosition(
+    (position) => {
+      setUserLocation({
+        latitude: position.coords.latitude,
+        longitude: position.coords.longitude,
+        accuracy: position.coords.accuracy,
+      });
+    },
+    (error) => {
+      console.error("Erro:", error);
+    },
+    {
+      enableHighAccuracy: true,
+      maximumAge: 0,
+      timeout: 5000,
+    }
+  );
+
+  return () => {
+    navigator.geolocation.clearWatch(watchId);
+  };
+}, []);
+
+
+// ========================================
+// AJUSTA O MAPA PARA MOSTRAR A LOCALIZAÇÃO DO USUARIO
+// ========================================
+function FitBounds({ userLocation }) {
   const map = useMap();
 
   useEffect(() => {
-    if (positions.length > 0) {
-      map.fitBounds(positions);
-    }
-  }, [positions, map]);
+    if (!userLocation) return;
+
+    map.setView(
+      [
+        userLocation.latitude,
+        userLocation.longitude,
+      ],
+      map.getZoom(),
+      {
+        animate: true,
+      }
+    );
+  }, [userLocation, map]);
 
   return null;
 }
-
-
   // =========================
   // CARREGA MARCADORES DO BANCO DE DADOS
   // =========================
@@ -337,7 +374,7 @@ function FitBounds({ positions }) {
   return (
     <div>
       <MapContainer
-        center={[-23.55, -46.63]}
+        center={userLocation ? [userLocation.latitude, userLocation.longitude,]: [-23.55, -46.63]}
         zoom={10}
         style={{ height: "60vh", width: "100%" }}
       >
@@ -357,7 +394,22 @@ function FitBounds({ positions }) {
               </Popup>
             </Marker>
           ))}
-          <Polyline positions={routePositions} color="blue" />
+          {userLocation && (
+            <Marker
+              position={[
+                userLocation.latitude,
+                userLocation.longitude,
+              ]}
+            >
+              <Popup>
+                <strong>Sua localização</strong>
+              </Popup>
+            </Marker>
+          )}
+
+          <FitBounds userLocation={userLocation}/>
+         <Polyline positions={routePositions} color="blue" />
+      
       </MapContainer>
 
       <p>Endereço</p>
